@@ -10,7 +10,8 @@ def normalize_login(value):
 
 def process_redemption(hw, canvas_csv, original_csv, redemption_csv,
                        checkpoint_csv=None, manual_csv=None,
-                       output_csv=None, redemption_credit=0.8):
+                       output_csv=None, redemption_credit=0.8,
+                       autograder_col=None):
 
     canvas_csv = Path(canvas_csv)
     original_csv = Path(original_csv)
@@ -64,7 +65,15 @@ def process_redemption(hw, canvas_csv, original_csv, redemption_csv,
 
     if len(original_max) != 1 or len(redemption_max) != 1:
         raise ValueError("Could not determine a unique max score.")
-    if original_max[0] != redemption_max[0]:
+    if autograder_col is not None:
+        # PA5 only: redemption covers just the autograder column
+        if (autograder_col not in original.columns
+                or f"({redemption_max[0]} pts)" not in autograder_col):
+            raise ValueError(
+                f"Autograder column '{autograder_col}' not found in original "
+                f"or does not match redemption max {redemption_max[0]}."
+            )
+    elif original_max[0] != redemption_max[0]:
         raise ValueError(
             f"Max scores differ: original={original_max[0]}, "
             f"redemption={redemption_max[0]}"
@@ -100,8 +109,16 @@ def process_redemption(hw, canvas_csv, original_csv, redemption_csv,
                 f"Manual scores must be between 0 and {manual_max}."
             )
 
+    if autograder_col is not None:
+        # Tasks + EC are never redeemed; added on top at the end
+        original["other_score"] = original["Total Score"] - original[autograder_col]
+        original["Total Score"] = original[autograder_col]
+    else:
+        original["other_score"] = 0
+
     orig = original[
-        ["_login", "First Name", "Last Name", "Email", "Total Score"]
+        ["_login", "First Name", "Last Name", "Email", "Total Score",
+         "other_score"]
     ].rename(columns={
         "First Name": "first_name",
         "Last Name": "last_name",
@@ -138,7 +155,7 @@ def process_redemption(hw, canvas_csv, original_csv, redemption_csv,
 
     grades = grades[[
         "_login", "first_name", "last_name", "email",
-        "original_score", "redemption_score"
+        "original_score", "other_score", "redemption_score"
     ]].copy()
 
     if checkpoint is not None:
@@ -220,6 +237,7 @@ def process_redemption(hw, canvas_csv, original_csv, redemption_csv,
     grades["final_score"] = (
         grades["original_score"]
         + redemption_credit * improvement
+        + grades["other_score"].fillna(0)
         + grades["checkpoint_score"].fillna(0)
         + grades["manual_score"].fillna(0)
     ).round(2)
